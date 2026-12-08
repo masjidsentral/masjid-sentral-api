@@ -91,3 +91,11 @@ At most 6 D1 calls and 14 SQL statements per load, as the spec requires.
 ## Deploy note
 
 Once this is merged, any deploy from `main` creates the `admin.masjidsentral.com` custom domain, which answers 503 until §12 is done. An existing `admin` DNS record would make that deploy fail.
+
+## Deployed (2026-12-08)
+
+- Owner steps 1-6 done by the owner: Access team `https://masjidsentral.cloudflareaccess.com`, an Access app on `admin.masjidsentral.com` (AUD `c03cc71b…` in `ACCESS_AUD`), the `DASHBOARD_ALLOWED_EMAILS` secret (version 99137b68, "Secret Change", 03:39Z).
+- Deployed by the agent at the owner's request, 03:42Z, from `main` 2d4fbc3 with the Sentral token (wrangler 4.95.0, `deploy --minify`): version **fd94edec-7a74-4c14-807b-614c01d29099**, tag `dashboard-2d4fbc3`. 59.5 KiB gzip, startup 1 ms. Custom domains `api.` and `admin.`, crons unchanged.
+- Rollback: `wrangler rollback 99137b68-33d0-48ef-8f08-9c7c4ead187b` (the code before the dashboard, with the secret). Or turn the dashboard off: `DASHBOARD_HOST` `""` and redeploy.
+- Checks after the deploy: the API answers 401 without a key and 200 with the JM key (`latest_seq` 166), `/admin/scan` OK, 0 webhooks, no dashboard headers on API responses; the minute cron ran ok on the new version. `admin.masjidsentral.com` (A/AAAA at the authoritative NS) answers 302 to the Access login, whose `kid` is the AUD.
+- Still open: the owner's first sign-in in a browser, and the CPU check in Workers Metrics (no error 1102).
