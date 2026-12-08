@@ -10,6 +10,7 @@ Hono Worker on Cloudflare Workers + D1. It is the master copy of masjids and the
 ## Layout
 
 - `src/index.ts` (app, error handlers), `src/routes/*`, `src/middleware/auth.ts`, `src/lib/*`, `src/types/db.ts`
+- `src/dashboard/*`: the read-only admin dashboard, its own Hono app on DASHBOARD_HOST behind Cloudflare Access (SPEC_admin-dashboard.md)
 - Migrations live in the sibling repo `../masjidsentral-db-schema/migrations/` (`wrangler.jsonc` `migrations_dir`, `tests/globalSetup.ts`).
 - Tests: `npx vitest run` (vitest + `@cloudflare/vitest-pool-workers`; migrations are applied per test run). Types: `npx tsc --noEmit`. Regenerate bindings: `pnpm run cf-typegen`.
 
@@ -20,4 +21,5 @@ Hono Worker on Cloudflare Workers + D1. It is the master copy of masjids and the
 - Every request needs an API key, reads included. Keys are server-side only, so there is no CORS.
 - No personal data in the change log or logs. `X-Sentral-Actor` is an opaque app-local id.
 - Workflow: no GSD (the `.planning/` folder at the workspace root is legacy). Specs are built on a `feat/*` branch, reviewed, then merged to `main` by the orchestrator.
+- The dashboard is never mounted on app and never accepts API keys; PUBLIC_PATHS stays / and /openapi.json.
 - Do not touch `../web/` or `../masjid-sentral/` (the Next.js app has a destructive reset migration — never point it at the real D1).
