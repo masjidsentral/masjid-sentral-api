@@ -11,6 +11,8 @@ Final (owner 2026-12-07):
 
 Final (owner 2026-12-08): the recommended option of each: D1 (a) Cloudflare Access plus the in-Worker check, D2 (a) `admin.masjidsentral.com`, D3 (a) totals cached 15 min, D4 `jejak_masjid` after 72 h. The table keeps the options for the record; Appendices A and B are not built.
 
+Caps lowered 2026-12-08 (orchestrator, after the review's CPU measurement): feed 25, pairs 10, webhooks 20, keys 20.
+
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | D1 | How is the page protected? | (a) A Cloudflare Access (Zero Trust) application on the dashboard host with an owner-email policy, plus an in-Worker check of the `Cf-Access-Jwt-Assertion` JWT and an email allowlist. (b) One password (Worker secret), a signed `HttpOnly; Secure; SameSite=Strict` session cookie and a login rate limit. | **(a).** No password or session code of our own; login and MFA are Cloudflare's; free for one user. The Worker still refuses everything without a valid token for this exact Access app, so a deleted or mis-scoped Access app exposes nothing (fails closed). (b) is written up in Appendix A. |
@@ -156,7 +158,7 @@ FROM changes c
 LEFT JOIN masjids m ON m.id = c.masjid_id
 LEFT JOIN masjid_events ev ON c.entity = 'event' AND ev.id = c.entity_id
 ORDER BY c.seq DESC
-LIMIT 50;
+LIMIT 25;
 ```
 
 `scan`:
@@ -181,7 +183,7 @@ LEFT JOIN masjids a ON a.id = d.masjid_a
 LEFT JOIN masjids b ON b.id = d.masjid_b
 WHERE d.status = 'pending'
 ORDER BY d.id DESC
-LIMIT 20;
+LIMIT 10;
 ```
 
 `webhooks`:
@@ -193,13 +195,13 @@ FROM webhook_subscriptions s
 JOIN api_keys k ON k.id = s.api_key_id
 LEFT JOIN webhook_deliveries d ON d.subscription_id = s.id
 ORDER BY s.id
-LIMIT 50;
+LIMIT 20;
 ```
 
 `keys`:
 
 ```sql
-SELECT id, app_id, scopes, is_active, revoked_at, created_at FROM api_keys ORDER BY id DESC LIMIT 50;
+SELECT id, app_id, scopes, is_active, revoked_at, created_at FROM api_keys ORDER BY id DESC LIMIT 20;
 ```
 
 ### 5.2 Totals snapshot (D3)
@@ -277,7 +279,7 @@ Cache:
 
 Checked against the real migrations with SQLite 3.54 on 20,000 synthetic masjids, 24,666 links and 30,000 changes (plans the same with and without `ANALYZE`):
 
-- Live queries: rowid or index reads only. The feed walks `changes` backwards and stops at 50; the queue uses `idx_duplicate_candidates_status` and the covering `idx_masjid_external_ids_masjid`. Together about 100 rows plus the pending-queue size.
+- Live queries: rowid or index reads only. The feed walks `changes` backwards and stops at 25; the queue uses `idx_duplicate_candidates_status` and the covering `idx_masjid_external_ids_masjid`. Together about 50 rows plus the pending-queue size.
 - Snapshot: T1 is a full pass over `masjids` (via `idx_masjids_status`), T2 uses covering indexes, T4 is a range on `idx_changes_occurred`, T5 a range on `idx_masjids_updated_at`. Each ran in under 20 ms. One recompute reads roughly `2 × masjids + links + changes of the last 7 days + scan backlog` rows: on the order of 70,000 at 20,000 masjids.
 - The footer shows the real numbers (§7), so the owner sees the cost.
 
@@ -328,8 +330,8 @@ Sections, in this order:
    - Active masjids by country, each country with its states (only states that have one or more active masjids; names from T6) inside `<details>`.
    - Programmes by status.
    - **Apps** table, one row per app. Rows: the union of apps in T2, `origin_app` values in T4, `app_id` of active keys with the `write` scope, and the watched apps. Columns: active masjids linked (count and % of active), masjids created 24 h / 7 d, masjid updates 24 h / 7 d, masjid deletes and merges 7 d, programme changes 7 d, last write, active keys. Under it: `Linked to 2+ apps: n · No app link: n`, and the line `Only what reached Sentral. Masjids an app never sent (for example JM's failed: unmapped_state) are only in that app's own data.`
-4. **Change feed** (live): `latest_seq`, then the last 50 changes: seq, time, app, entity, op, entity id, masjid id with its current name (or the programme title), version, changed fields. No actor.
-5. **Duplicate scan** (live): state (`OK`, `Running since …`, `Failed`, `Stalled`, `Never run`), last run (time, scanned, queued), consecutive failures, cursor (`updated_at`, `id`), skipped ids (first 20, then `+n more`), backlog from the snapshot (`n masjids, about ceil(n / SCAN_MAX_MASJIDS) hourly runs`, as of …), and `SCAN_MAX_MASJIDS`. Then the **duplicate queue**: the pending count and the newest 20 pending pairs (pair id, score with 2 decimals, distance in m, created, and for each side: id, name, type, status, linked apps), with the text `Review with GET /admin/duplicates`.
+4. **Change feed** (live): `latest_seq`, then the last 25 changes: seq, time, app, entity, op, entity id, masjid id with its current name (or the programme title), version, changed fields. No actor.
+5. **Duplicate scan** (live): state (`OK`, `Running since …`, `Failed`, `Stalled`, `Never run`), last run (time, scanned, queued), consecutive failures, cursor (`updated_at`, `id`), skipped ids (first 20, then `+n more`), backlog from the snapshot (`n masjids, about ceil(n / SCAN_MAX_MASJIDS) hourly runs`, as of …), and `SCAN_MAX_MASJIDS`. Then the **duplicate queue**: the pending count and the newest 10 pending pairs (pair id, score with 2 decimals, distance in m, created, and for each side: id, name, type, status, linked apps), with the text `Review with GET /admin/duplicates`.
 6. **Webhooks** (live): id, app, key id, host, subscription active, key status, delivery status, `latest_seq`, attempts, next attempt, last error, updated. None registered: `No webhooks registered. Apps rely on their scheduled pull of /changes.`
 7. **API keys** (live): id, `app_id`, scopes, status (`active`, `inactive`, `revoked <time>`), created. Under it: `Last use is not tracked.`
 8. **Footer:** `This load: Q D1 queries, R rows read.` · `Totals as of … (cached up to T s)` with a link `Recompute now (reads about N rows)` (N = the snapshot's `rows_read`) · `Watching: jejak_masjid (quiet after 72 h)`.
@@ -338,7 +340,7 @@ Stable hooks for tests: `data-section="…"` on each section and `id`s on the ke
 
 ## 8. Budgets
 
-- CPU: aim for under 5 ms per load (the limit is 10 ms). Caps (constants in `data.ts`): 50 changes, 20 pairs, 50 webhooks, 50 keys, 20 skipped ids shown; at most 59 state rows. JWT verification is one RSA verify plus a JWK import.
+- CPU: aim for under 5 ms per load (the limit is 10 ms). Caps (constants in `data.ts`): 25 changes, 10 pairs, 20 webhooks, 20 keys, 20 skipped ids shown; at most 59 state rows. JWT verification is one RSA verify plus a JWK import.
 - D1: live sections read hundreds of rows; a snapshot recompute is sized in §5.4. At most 6 D1 calls per load.
 - Subrequests: one JWKS fetch per hour per isolate, plus key-rotation refetches.
 
@@ -402,7 +404,7 @@ Dispatch, API unchanged (`dashboard-auth.test.ts`):
 Page (`dashboard-page.test.ts`), with a valid token and `snapshotCache: null` unless stated:
 
 17. Seed through the API helpers in `tests/helpers.ts` (`writeHeaders()` adds the required `X-Sentral-Actor`): masjids from the JM and Qiyam keys, one linked to both (`PUT /masjids/:id/external-ids/qiyam` with the Qiyam key; an app can only link its own `app_id`), one deleted (`DELETE /masjids/:id`), one merged (`POST /admin/masjids/:id/merge` with `{ into, reason }`), a programme; a webhook subscription (`POST /admin/webhooks` with the id of the `webhook` test key, which has the `webhook` scope) plus delivery rows by SQL; pending duplicate pairs by SQL (`masjid_a < masjid_b`, one row per pair: CHECK and UNIQUE in migration 005); and `scan_state` values by SQL. The page shows the right `latest_seq`, status totals, per-app link counts, pending count, keys (id, app, scopes) and webhook state.
-18. Caps: with 60 or more changes the feed has exactly 50 rows. With 25 or more pending pairs the list has 20 rows and the count shows the full number.
+18. Caps: with 60 or more changes the feed has exactly 25 rows. With 25 or more pending pairs the list has 10 rows and the count shows the full number.
 19. Nothing secret or personal in the HTML: no `api_keys.key_hash` value, no key `name`, not the webhook secret, not the webhook URL's path or query (register `https://hooks.example/x?token=SECRETX`), not a distinctive `X-Sentral-Actor` used for one seeding write (e.g. `actor-must-not-leak`), not the merge `reason` (e.g. `reason-must-not-leak`, stored in `admin_note`), not the JWT, not the allowed email.
 20. Escaping: a masjid named `<script>alert(1)</script>` appears escaped, and the page contains no `<script` at all.
 21. One `<style>` element whose nonce equals the nonce in the CSP header; the viewport and robots meta tags are present.
