@@ -11,7 +11,7 @@
     // Admin dashboard. Empty DASHBOARD_HOST = dashboard off.
     "DASHBOARD_HOST": "admin.masjidsentral.com",
     "ACCESS_TEAM_DOMAIN": "PENDING", // https://<team>.cloudflareaccess.com (owner fills in)
-    "ACCESS_AUD": "PENDING", // the Access application's AUD tag (owner fills in)
+    "ACCESS_AUD": "c03cc71b04ba3eecab7c9f03e4f7f4fd348f8677ca2dd87cc037bde7bd039dc0", // the Access application's AUD tag (owner 2026-12-08)
     "DASHBOARD_WATCH_APPS": "jejak_masjid",
     "DASHBOARD_QUIET_HOURS": "72",
     "DASHBOARD_TOTALS_TTL_S": "900"
