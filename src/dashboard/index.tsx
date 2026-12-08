@@ -4,6 +4,9 @@
 import { Hono } from 'hono'
 import { readDashboardConfig, type DashboardConfig, type DashboardEnv } from './config'
 import { accessVerifier, MAX_TOKEN_LENGTH, type AccessVerifier } from './access'
+import { createCacheApiSnapshotCache, defaultLoaders, loadDashboard, type Loaders, type SnapshotCache } from './data'
+import { computeWarnings } from './warnings'
+import { Page } from './view'
 
 export type DashboardBindings = CloudflareBindings & DashboardEnv
 
@@ -11,6 +14,11 @@ export type DashboardVars = { nonce: string; config: DashboardConfig }
 
 export interface DashboardDeps {
   verifier?: AccessVerifier
+  /** The totals cache. Undefined = the Cache API of the data centre; null = no cache. */
+  snapshotCache?: SnapshotCache | null
+  now?: () => Date
+  /** Replace single loaders (tests). */
+  loaders?: Partial<Loaders>
 }
 
 const warnedConfig = new Set<string>()
@@ -77,7 +85,38 @@ export function createDashboardApp(deps: DashboardDeps = {}) {
   })
 
   // (3) Routes. GET / (HEAD comes with it). Anything else is 404.
-  app.get('/', (c) => c.html('<!DOCTYPE html><html lang="en"><body>Masjid Sentral admin</body></html>'))
+  app.get('/', async (c) => {
+    const config = c.get('config')
+    const now = deps.now ? deps.now() : new Date()
+    const loaders: Loaders = { ...defaultLoaders, ...deps.loaders }
+    const cache = deps.snapshotCache === undefined ? createCacheApiSnapshotCache(new URL(c.req.url).hostname) : deps.snapshotCache
+    let ctx: { waitUntil(p: Promise<unknown>): void } | undefined
+    try {
+      ctx = c.executionCtx
+    } catch {
+      ctx = undefined // no execution context (some tests): the cache write is awaited
+    }
+
+    const data = await loadDashboard(c.env.DB, loaders, {
+      cache,
+      ttlSeconds: config.ttlSeconds,
+      fresh: c.req.query('fresh') === '1',
+      now,
+      defer: ctx ? (p) => ctx.waitUntil(p) : undefined,
+    })
+    const warnings = computeWarnings(data, config, now)
+    return c.html(
+      <Page
+        data={data}
+        warnings={warnings}
+        now={now}
+        nonce={c.get('nonce')}
+        watchApps={config.watchApps}
+        quietHours={config.quietHours}
+        ttlSeconds={config.ttlSeconds}
+      />,
+    )
+  })
 
   app.notFound((c) => c.text('Not found', 404))
 
