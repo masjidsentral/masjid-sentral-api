@@ -51,6 +51,10 @@ The owner runs the printed SQL against the production D1. Agents never run `wran
 | `* * * * *` | Dispatches due webhook pings (up to 40 per run) and deletes idempotency keys older than 24 h |
 | `0 19 * * *` (03:00 MYT) | Duplicate scan: up to 1,000 changed masjids per run, then continues next run; queues pairs with score >= 0.8 within 150 m in `duplicate_candidates` |
 
+## Admin dashboard
+
+A read-only monitor page served by this Worker on its own host (`DASHBOARD_HOST`, `admin.masjidsentral.com`), behind Cloudflare Access. The Worker also verifies the Access JWT and an email allowlist, so it answers 503 until `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` (both `PENDING` in `wrangler.jsonc`) and the secret `DASHBOARD_ALLOWED_EMAILS` are set. It never accepts API keys and writes nothing. Spec, setup steps and how to turn it off: `SPEC_admin-dashboard.md` (§12), build log: `PROGRESS_admin-dashboard.md`.
+
 ## Owner deploy order
 
 Ship S1 to S4 together, never S1 alone: S1 makes every read need a key and migration 004 empties the masjid data.

@@ -16,7 +16,13 @@ export const SCAN_SINGLE_MAX = 20
 export const SCAN_SKIPPED_CAP = 100
 /** `GET /admin/scan` reports `stalled` when a run has been 'running' longer than this. */
 export const SCAN_STALL_MS = 15 * 60 * 1000
-const RUNNING = 'running'
+/** `scan_state.last_error` while a run is in flight (it stays if the run is killed). */
+export const SCAN_RUNNING = 'running'
+
+/** True when a run has been 'running' longer than SCAN_STALL_MS (killed by the CPU limit, most likely). */
+export function isScanStalled(state: { last_error: string | null; last_run_at: string | null }, now: Date): boolean {
+  return state.last_error === SCAN_RUNNING && state.last_run_at !== null && now.getTime() - Date.parse(state.last_run_at) > SCAN_STALL_MS
+}
 /** Statements per D1 batch (one subrequest each; the free plan allows 50 per invocation). */
 export const SCAN_BATCH = 25
 /**
@@ -87,7 +93,7 @@ export async function runDuplicateScan(
   // started on this cursor; it resets when the cursor advances.
   await db
     .prepare('UPDATE scan_state SET last_run_at = ?, last_error = ?, consecutive_failures = consecutive_failures + 1 WHERE id = 1')
-    .bind(runAt, RUNNING)
+    .bind(runAt, SCAN_RUNNING)
     .run()
   stats.d1_calls++
 
@@ -226,8 +232,7 @@ export async function scanStatus(db: D1Database, now: Date = new Date()) {
     last_run_scanned: state.last_run_scanned,
     last_run_queued: state.last_run_queued,
     last_error: state.last_error,
-    stalled:
-      state.last_error === RUNNING && state.last_run_at !== null && now.getTime() - Date.parse(state.last_run_at) > SCAN_STALL_MS,
+    stalled: isScanStalled(state, now),
     consecutive_failures: state.consecutive_failures,
     skipped_ids: parseIds(state.skipped_ids),
     masjids_remaining: remaining?.n ?? 0,

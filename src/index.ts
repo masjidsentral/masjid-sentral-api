@@ -13,6 +13,8 @@ import { runDuplicateScan } from './lib/scan'
 import { authMiddleware, requireScope, writeGuard, type AppEnv } from './middleware/auth'
 import { rateLimitMiddleware } from './middleware/rate-limit'
 import { ApiError, errorBody } from './lib/errors'
+import { dashboardApp } from './dashboard'
+import { isDashboardRequest } from './dashboard/config'
 
 const app = new Hono<AppEnv>()
 
@@ -72,7 +74,12 @@ export const SCAN_CRON = '0 * * * *'
 // Default export carries both handlers: HTTP and the cron triggers. `* * * * *`: webhook dispatch and the
 // idempotency sweep. `0 * * * *`: the duplicate scan (SCAN_MAX_MASJIDS per run).
 export default {
-  fetch: app.fetch,
+  // The dashboard has its own app and host; every other host is the API exactly as before (SPEC_admin-dashboard.md §2).
+  fetch(request: Request, env: CloudflareBindings, ctx: ExecutionContext) {
+    return isDashboardRequest(request, env)
+      ? dashboardApp.fetch(request, env, ctx)
+      : app.fetch(request, env, ctx)
+  },
   async scheduled(controller: ScheduledController, env: CloudflareBindings, ctx: ExecutionContext) {
     if (controller.cron === SCAN_CRON) {
       ctx.waitUntil(

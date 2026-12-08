@@ -7,9 +7,20 @@
   "compatibility_date": "2026-05-29",
   "vars": {
     "IMAGES_ACCOUNT_ID": "PENDING",
-    "IMAGES_DELIVERY_URL": "https://imagedelivery.net/PENDING"
+    "IMAGES_DELIVERY_URL": "https://imagedelivery.net/PENDING",
+    // Admin dashboard. Empty DASHBOARD_HOST = dashboard off.
+    "DASHBOARD_HOST": "admin.masjidsentral.com",
+    "ACCESS_TEAM_DOMAIN": "PENDING", // https://<team>.cloudflareaccess.com (owner fills in)
+    "ACCESS_AUD": "PENDING", // the Access application's AUD tag (owner fills in)
+    "DASHBOARD_WATCH_APPS": "jejak_masjid",
+    "DASHBOARD_QUIET_HOURS": "72",
+    "DASHBOARD_TOTALS_TTL_S": "900"
   },
-  "routes": [{ "pattern": "api.masjidsentral.com", "custom_domain": true }],
+  "routes": [
+    { "pattern": "api.masjidsentral.com", "custom_domain": true },
+    // Admin dashboard (SPEC_admin-dashboard.md): behind Cloudflare Access; the Worker also verifies the Access JWT.
+    { "pattern": "admin.masjidsentral.com", "custom_domain": true }
+  ],
   "triggers": { "crons": ["* * * * *", "0 * * * *"] },
   "ratelimits": [
     {
