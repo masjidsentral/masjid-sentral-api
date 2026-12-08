@@ -75,6 +75,8 @@ export function createAccessVerifier(opts: AccessVerifierOptions = {}): AccessVe
   const now = opts.now ?? (() => new Date())
   const cache = new Map<string, CacheEntry>()
   const inflight = new Map<string, Promise<boolean>>()
+  /** Time of the last failed fetch while nothing is cached (so a cold failure is not retried on every request). */
+  const failedAt = new Map<string, number>()
 
   /** Fetch and store the keys. Returns false when it failed (the old entry, if any, is kept). */
   function refresh(teamDomain: string): Promise<boolean> {
@@ -87,10 +89,12 @@ export function createAccessVerifier(opts: AccessVerifierOptions = {}): AccessVe
         const keys = usableKeys(await fetchJwks(`${teamDomain}/cdn-cgi/access/certs`))
         if (keys.length === 0) throw new Error('no usable keys')
         cache.set(teamDomain, { keys, fetchedAt: t, attemptedAt: t })
+        failedAt.delete(teamDomain)
         return true
       } catch {
         console.error('dashboard: JWKS fetch failed')
         if (prev) cache.set(teamDomain, { ...prev, attemptedAt: t })
+        else failedAt.set(teamDomain, t)
         return false
       }
     })().finally(() => inflight.delete(teamDomain))
@@ -118,7 +122,9 @@ export function createAccessVerifier(opts: AccessVerifierOptions = {}): AccessVe
       let entry = cache.get(teamDomain)
       const t0 = now().getTime()
       const expired = !entry || t0 - entry.fetchedAt >= JWKS_TTL_MS
-      if (!entry || (expired && t0 - entry.attemptedAt >= JWKS_REFETCH_MIN_MS)) {
+      const lastFail = failedAt.get(teamDomain)
+      const coldBlocked = !entry && lastFail !== undefined && t0 - lastFail < JWKS_REFETCH_MIN_MS
+      if (!coldBlocked && (!entry || (expired && t0 - entry.attemptedAt >= JWKS_REFETCH_MIN_MS))) {
         await refresh(teamDomain)
         fetchedThisCall = true
         entry = cache.get(teamDomain)

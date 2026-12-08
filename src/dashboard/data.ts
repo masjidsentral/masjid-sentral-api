@@ -7,10 +7,10 @@ import { hideUrls, hostOf, trunc } from './format'
 
 // ─── Caps ────────────────────────────────────────────────────────────────────
 
-export const FEED_LIMIT = 50
-export const QUEUE_LIMIT = 20
-export const WEBHOOK_LIMIT = 50
-export const KEY_LIMIT = 50
+export const FEED_LIMIT = 25
+export const QUEUE_LIMIT = 10
+export const WEBHOOK_LIMIT = 20
+export const KEY_LIMIT = 20
 export const SKIPPED_SHOWN = 20
 /** `GET /?fresh=1` is ignored while the cached snapshot is younger than this. */
 export const FRESH_MIN_AGE_S = 60
@@ -328,9 +328,9 @@ export async function getSnapshot(
 
 // ─── The whole page's data ───────────────────────────────────────────────────
 
-async function guard<T>(p: Promise<LoadResult<T>>): Promise<{ section: Section<T>; queries: number; rows_read: number }> {
+async function guard<T>(run: () => Promise<LoadResult<T>>): Promise<{ section: Section<T>; queries: number; rows_read: number }> {
   try {
-    const r = await p
+    const r = await run()
     return { section: { ok: true, value: r.value }, queries: r.queries, rows_read: r.rows_read }
   } catch (err) {
     console.error('dashboard loader failed:', err instanceof Error ? err.message : 'unknown')
@@ -347,12 +347,12 @@ export async function loadDashboard(
 ): Promise<DashboardData> {
   let computed = false
   const [feed, scan, queue, webhooks, keys, snap] = await Promise.all([
-    guard(loaders.feed(db)),
-    guard(loaders.scan(db)),
-    guard(loaders.queue(db)),
-    guard(loaders.webhooks(db)),
-    guard(loaders.keys(db)),
-    guard(
+    guard(() => loaders.feed(db)),
+    guard(() => loaders.scan(db)),
+    guard(() => loaders.queue(db)),
+    guard(() => loaders.webhooks(db)),
+    guard(() => loaders.keys(db)),
+    guard(() =>
       getSnapshot(db, loaders, snapshotOpts).then(({ result, computed: c }) => {
         computed = c
         return result

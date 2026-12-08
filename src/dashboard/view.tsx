@@ -196,7 +196,7 @@ function FeedSection({ data, now }: { data: DashboardData; now: Date }) {
             <table>
               <thead><tr><th class="n">seq</th><th>time</th><th>app</th><th>entity</th><th>op</th><th class="n">id</th><th>masjid</th><th class="n">v</th><th>changed</th></tr></thead>
               <tbody>
-                {data.feed.value.rows.map(r => <FeedLine r={r} now={now} />)}
+                {data.feed.value.rows.map(r => feedLine(r, now))}
               </tbody>
             </table>
           </div>
@@ -206,7 +206,7 @@ function FeedSection({ data, now }: { data: DashboardData; now: Date }) {
   )
 }
 
-function FeedLine({ r, now }: { r: FeedRow; now: Date }) {
+function feedLine(r: FeedRow, now: Date) {
   const label = r.entity === 'event' ? (r.event_title ?? null) : (r.masjid_name ?? null)
   return (
     <tr>
@@ -232,7 +232,7 @@ function scanState(st: ScanData | null, now: Date): string {
   return 'OK'
 }
 
-function PairSide({ id, name, type, status, apps }: { id: number; name: string | null; type: string | null; status: string | null; apps: string | null }) {
+function pairSide(id: number, name: string | null, type: string | null, status: string | null, apps: string | null) {
   return (
     <>
       <td class="n">{id}</td>
@@ -244,15 +244,15 @@ function PairSide({ id, name, type, status, apps }: { id: number; name: string |
   )
 }
 
-function PairLine({ p, now }: { p: PairRow; now: Date }) {
+function pairLine(p: PairRow, now: Date) {
   return (
     <tr>
       <td class="n">{p.id}</td>
       <td class="n">{p.score.toFixed(2)}</td>
       <td class="n">{p.distance_m} m</td>
-      <td>{ago(p.created_at, now)}</td>
-      <PairSide id={p.masjid_a} name={p.a_name} type={p.a_type} status={p.a_status} apps={p.a_apps} />
-      <PairSide id={p.masjid_b} name={p.b_name} type={p.b_type} status={p.b_status} apps={p.b_apps} />
+      <td>{when(p.created_at, now)}</td>
+      {pairSide(p.masjid_a, p.a_name, p.a_type, p.a_status, p.a_apps)}
+      {pairSide(p.masjid_b, p.b_name, p.b_type, p.b_status, p.b_apps)}
     </tr>
   )
 }
@@ -279,7 +279,7 @@ function ScanSection({ data, now }: { data: DashboardData; now: Date }) {
                     <th class="n">B id</th><th>B name</th><th>type</th><th>status</th><th>apps</th>
                   </tr>
                 </thead>
-                <tbody>{data.queue.value.rows.map(p => <PairLine p={p} now={now} />)}</tbody>
+                <tbody>{data.queue.value.rows.map(p => pairLine(p, now))}</tbody>
               </table>
             </div>
           )}
@@ -316,7 +316,7 @@ function ScanBody({ st, snap, now }: { st: ScanData; snap: Snapshot | null; now:
   )
 }
 
-function WebhookLine({ w, now }: { w: WebhookRow; now: Date }) {
+function webhookLine(w: WebhookRow, now: Date) {
   const keyStatus = w.key_revoked_at !== null ? 'revoked' : w.key_active ? 'active' : 'inactive'
   return (
     <tr>
@@ -331,7 +331,7 @@ function WebhookLine({ w, now }: { w: WebhookRow; now: Date }) {
       <td class="n">{w.attempts ?? dash}</td>
       <td>{w.next_attempt_at ? when(w.next_attempt_at, now) : dash}</td>
       <td class="w">{w.last_error ? trunc(w.last_error, 200) : dash}</td>
-      <td>{w.updated_at ? ago(w.updated_at, now) : dash}</td>
+      <td>{w.updated_at ? when(w.updated_at, now) : dash}</td>
     </tr>
   )
 }
@@ -348,7 +348,7 @@ function WebhooksSection({ data, now }: { data: DashboardData; now: Date }) {
             <thead>
               <tr><th class="n">id</th><th>app</th><th class="n">key</th><th>host</th><th>active</th><th>key status</th><th>delivery</th><th class="n">latest_seq</th><th class="n">attempts</th><th>next attempt</th><th>last error</th><th>updated</th></tr>
             </thead>
-            <tbody>{data.webhooks.value.map(w => <WebhookLine w={w} now={now} />)}</tbody>
+            <tbody>{data.webhooks.value.map(w => webhookLine(w, now))}</tbody>
           </table>
         </div>
       )}

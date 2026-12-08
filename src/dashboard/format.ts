@@ -13,15 +13,15 @@ export function parseUtc(s: string | null | undefined): number {
   return Date.parse(iso)
 }
 
-/** `12 min ago`, `3 h ago`, `2 d ago`. */
+/** `12 min ago`, `3 h ago`, `2 d ago`; future times `in 10 min`; under a minute either way `just now`. */
 export function ago(s: string | null | undefined, now: Date): string {
   const t = parseUtc(s)
   if (Number.isNaN(t)) return '?'
-  const sec = Math.floor((now.getTime() - t) / 1000)
+  const diff = Math.floor((now.getTime() - t) / 1000)
+  const sec = Math.abs(diff)
   if (sec < 60) return 'just now'
-  if (sec < 3600) return `${Math.floor(sec / 60)} min ago`
-  if (sec < 86400) return `${Math.floor(sec / 3600)} h ago`
-  return `${Math.floor(sec / 86400)} d ago`
+  const span = sec < 3600 ? `${Math.floor(sec / 60)} min` : sec < 86400 ? `${Math.floor(sec / 3600)} h` : `${Math.floor(sec / 86400)} d`
+  return diff < 0 ? `in ${span}` : `${span} ago`
 }
 
 /** `2026-12-08T10:00:00Z (12 min ago)`. */
@@ -58,7 +58,7 @@ export function hideUrls(text: string | null | undefined, storedUrl?: string): s
   if (!text) return ''
   let out = text
   if (storedUrl) out = out.split(storedUrl).join(hostOf(storedUrl))
-  return out.replace(/https?:\/\/[^\s"'<>)]+/gi, m => hostOf(m))
+  return out.replace(/https?:\/\/[^\s"'<>]+/gi, m => hostOf(m))
 }
 
 /** changed_fields is a JSON array of strings: `a, b`, or `?`. */

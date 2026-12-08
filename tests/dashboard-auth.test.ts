@@ -56,11 +56,16 @@ describe('dashboard auth fails closed', () => {
     expectHeaders(res)
   })
 
-  it('2. no token, an empty token and a 9,000 character token give 401', async () => {
-    const { get } = setup()
+  it('2. no token, an empty token and a validly signed token over 8,192 characters give 401 without a JWKS fetch', async () => {
+    const { get, good, stub } = setup()
     expect((await get(null)).status).toBe(401)
     expect((await get('')).status).toBe(401)
-    expect((await get('a'.repeat(9000))).status).toBe(401)
+    const long = await good({ pad: 'x'.repeat(9000) })
+    expect(long.length).toBeGreaterThan(8192)
+    expect((await get(long)).status).toBe(401)
+    expect(stub.calls).toBe(0)
+    // the same token without the padding is accepted, so the length is the only reason for the 401
+    expect((await get(await good())).status).toBe(200)
   })
 
   it('3. garbage, two-part and bad-base64 tokens give 401', async () => {
@@ -70,12 +75,15 @@ describe('dashboard auth fails closed', () => {
     expect((await get('!!!.@@@.###')).status).toBe(401)
   })
 
-  it('4. a token signed by a key that is not in the JWKS gives 401 and at most one extra fetch', async () => {
-    const { get, stub, clock } = setup()
+  it('4. a token signed by a key that is not in the JWKS gives 401 and exactly one extra fetch', async () => {
+    const { get, good, stub, clock } = setup()
+    expect((await get(await good())).status).toBe(200) // warms the cache
+    expect(stub.calls).toBe(1)
+    clock.t = T0 + 61_000
     const token = await signToken(otherKey, {}, clock.t)
-    const res = await get(token)
-    expect(res.status).toBe(401)
-    expect(stub.calls).toBeLessThanOrEqual(1)
+    expect((await get(token)).status).toBe(401)
+    expect((await get(token)).status).toBe(401)
+    expect(stub.calls).toBe(2)
   })
 
   it('4b. the right kid with a bad signature gives 401', async () => {
@@ -127,6 +135,23 @@ describe('dashboard auth fails closed', () => {
     expect((await s.get(await s.good())).status).toBe(503)
   })
 
+  it('8b. a cold JWKS failure is retried at most once per 60 s', async () => {
+    const s = setup()
+    s.stub.fail = true
+    expect((await s.get(await s.good())).status).toBe(503)
+    expect(s.stub.calls).toBe(1)
+    s.clock.t = T0 + 10_000
+    expect((await s.get(await s.good())).status).toBe(503)
+    expect(s.stub.calls).toBe(1)
+    s.clock.t = T0 + 61_000
+    expect((await s.get(await s.good())).status).toBe(503)
+    expect(s.stub.calls).toBe(2)
+    s.stub.fail = false
+    s.clock.t = T0 + 122_000
+    expect((await s.get(await s.good())).status).toBe(200)
+    expect(s.stub.calls).toBe(3)
+  })
+
   it('9. key rotation: a new kid after 61 s refetches once and works; within 60 s it does not fetch', async () => {
     const s = setup()
     expect((await s.get(await s.good())).status).toBe(200)
@@ -166,6 +191,8 @@ describe('dashboard auth fails closed', () => {
 
   it('12. every response carries the security headers; an unknown path with a valid token is 404', async () => {
     const s = setup()
+    const down = setup()
+    down.stub.fail = true
     const responses = [
       await SELF.fetch(URL_ROOT),
       await s.get(null),
@@ -174,18 +201,19 @@ describe('dashboard auth fails closed', () => {
       await s.get(await s.good()),
       await s.dash.request(`https://${HOST}/nope`, { headers: { 'Cf-Access-Jwt-Assertion': await s.good() } }, s.e),
       await s.dash.request(`https://${HOST}/__dashboard/snapshot/v1`, { headers: { 'Cf-Access-Jwt-Assertion': await s.good() } }, s.e),
+      await down.get(await down.good()),
     ]
     for (const r of responses) expectHeaders(r)
     expect(responses[5].status).toBe(404)
     expect(await responses[5].text()).toBe('Not found')
     expect(responses[6].status).toBe(404)
+    expect(responses[7].status).toBe(503) // JWKS down
     // only GET: a POST is a 404 too
     const post = await s.dash.request(URL_ROOT, { method: 'POST', headers: { 'Cf-Access-Jwt-Assertion': await s.good() } }, s.e)
     expect(post.status).toBe(404)
   })
 
   it('12b. an unexpected error gives 500 Internal error with the headers and no stack', async () => {
-    const stub = jwksStub([key])
     const verifier = {
       verify: async () => { throw new Error('boom with details') },
     }
@@ -194,7 +222,6 @@ describe('dashboard auth fails closed', () => {
     expect(res.status).toBe(500)
     expect(await res.text()).toBe('Internal error')
     expectHeaders(res)
-    expect(stub.calls).toBe(0)
   })
 })
 

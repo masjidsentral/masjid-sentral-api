@@ -40,6 +40,9 @@ const section = (html: string, name: string) => {
 }
 const idText = (html: string, id: string) => new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html)?.[1]
 const num = (html: string, id: string) => Number((idText(html, id) ?? 'NaN').replace(/,/g, ''))
+/** The cell texts of every body row of the first table in an HTML slice. */
+const tableCells = (html: string): string[][] =>
+  html.split('<tr>').slice(2).map(r => [...r.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map(m => m[1]))
 const rowsIn = (html: string, name: string) => (section(html, name).match(/<tr>/g) ?? []).length - 1 // minus the header row
 
 async function one<T>(sql: string, ...binds: unknown[]): Promise<T> {
@@ -154,11 +157,31 @@ describe('dashboard page', () => {
     expect(section(html, 'alerts')).toContain('Error: Webhook #')
     expect(section(html, 'alerts')).toContain('duplicate pairs wait for review')
 
-    // the apps table has the JM and Qiyam rows and the link line
+    // keys: every key's id, app_id and scopes match the table
+    const dbKeys = (await env.DB.prepare('SELECT id, app_id, scopes FROM api_keys ORDER BY id DESC').all<{ id: number; app_id: string | null; scopes: string }>()).results
+    expect(dbKeys.length).toBeGreaterThanOrEqual(5)
+    expect(dbKeys.length).toBeLessThanOrEqual(20)
+    const keyCells = tableCells(keys)
+    expect(keyCells.map(c => [Number(c[0]), c[1], c[2]])).toEqual(dbKeys.map(k => [k.id, k.app_id ?? '-', k.scopes]))
+
+    // the apps table: per-app link counts and creates in 24 h / 7 d match SQL
     const totals = section(html, 'totals')
-    expect(totals).toContain('jejak_masjid')
-    expect(totals).toContain('qiyam')
     expect(totals).toContain('Linked to 2+ apps')
+    const appsTable = totals.slice(totals.indexOf('<table id="apps"'))
+    const rowsByApp = new Map(tableCells(appsTable).map(c => [c[0], c]))
+    const since24h = new Date(clock.t - 24 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    const since7d = new Date(clock.t - 7 * 24 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    for (const app of ['jejak_masjid', 'qiyam']) {
+      const cells = rowsByApp.get(app)
+      expect(cells, app).toBeDefined()
+      const linked = (await one<{ n: number }>("SELECT COUNT(DISTINCT m.id) AS n FROM masjids m JOIN masjid_external_ids e ON e.masjid_id = m.id WHERE m.status = 'active' AND e.app_id = ?", app)).n
+      const created = async (since: string) => (await one<{ n: number }>("SELECT COUNT(*) AS n FROM changes WHERE origin_app = ? AND entity = 'masjid' AND op = 'create' AND occurred_at >= ?", app, since)).n
+      expect(linked, app).toBeGreaterThanOrEqual(1)
+      expect(Number(cells![1].replace(/,/g, '')), `${app} linked`).toBe(linked)
+      expect(Number(cells![3].replace(/,/g, '')), `${app} created 24h`).toBe(await created(since24h))
+      expect(Number(cells![4].replace(/,/g, '')), `${app} created 7d`).toBe(await created(since7d))
+      expect(await created(since7d), app).toBeGreaterThanOrEqual(1)
+    }
 
     // the footer shows the cost
     expect(num(html, 'load-queries')).toBe(6)
@@ -166,21 +189,38 @@ describe('dashboard page', () => {
     expect(html).toContain('Watching: jejak_masjid (quiet after 72 h)')
   })
 
-  it('18. caps: 50 feed rows and 20 pairs, with the full pending count', async () => {
+  it('18. caps: 25 feed rows and 10 pairs, with the full pending count', async () => {
     const stmts = []
     for (let i = 0; i < 60; i++) {
       stmts.push(env.DB.prepare("INSERT INTO changes (entity, entity_id, masjid_id, op, version, origin_app, actor, changed_fields, after_json, occurred_at) VALUES ('masjid', ?, ?, 'update', 2, 'jejak_masjid', 'a', '[\"name\"]', '{}', ?)").bind(ids.jm.id, ids.jm.id, new Date(clock.t - i * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')))
     }
     await env.DB.batch(stmts)
     const { html } = await page()
-    expect(rowsIn(html, 'feed')).toBe(50)
-    expect(rowsIn(html, 'scan')).toBe(20)
+    const changes = (await one<{ n: number }>('SELECT COUNT(*) AS n FROM changes')).n
+    expect(changes).toBeGreaterThanOrEqual(60)
+    expect(rowsIn(html, 'feed')).toBe(25)
+    expect(rowsIn(html, 'scan')).toBe(10)
     expect(num(html, 'n-pending')).toBe(28)
   })
 
   it('19. no secret or personal data in the HTML', async () => {
+    // Test 18 pushed the early delete and merge out of the 25-row feed, so tag fresh ones right before rendering.
+    await quietWebhook()
+    const gone = await createMasjid({ ...spot(62), name: 'Masjid Dash Gone Two' })
+    const loser = await createMasjid({ ...spot(63), name: 'Masjid Dash Loser Two' })
+    const winner = await createMasjid({ ...spot(64), name: 'Masjid Dash Winner Two' })
+    const del = await api('DELETE', `/masjids/${gone.id}`, { ifMatch: gone.version, actor: 'actor-must-not-leak' })
+    expect(del.status).toBeLessThan(300)
+    const mrg = await api('POST', `/admin/masjids/${loser.id}/merge`, { token: KEYS.admin.token, body: { into: winner.id, reason: 'reason-must-not-leak' } })
+    expect(mrg.status).toBeLessThan(300)
     await setDelivery()
     const { html } = await page()
+    // both tagged changes are on the page, so the absence checks below can fail
+    const feed = section(html, 'feed')
+    const feedRow = (entityId: number, op: string) =>
+      tableCells(feed).some(c => c[3] === 'masjid' && c[4] === op && Number(c[5]) === entityId)
+    expect(feedRow(gone.id, 'delete')).toBe(true)
+    expect(feedRow(loser.id, 'merge')).toBe(true)
     expect(section(html, 'webhooks')).toContain('HTTP 500 from hooks.example')
     for (const bad of [
       'SECRETX', '/x?token', webhookSecret, 'actor-must-not-leak', 'reason-must-not-leak', token, OWNER_EMAIL,
@@ -276,6 +316,13 @@ describe('dashboard page', () => {
     expect(section(html, 'keys')).toContain('<table')
     expect(section(html, 'webhooks')).toContain('hooks.example')
     expect(num(html, 'n-active')).toBeGreaterThan(0)
+
+    // a loader that throws synchronously (not a rejected promise) is caught the same way
+    const sync = await page('/', { loaders: { keys: (() => { throw new Error('keys sync boom') }) as unknown as Loaders['keys'] } })
+    expect(sync.res.status).toBe(200)
+    expect(section(sync.html, 'keys')).toContain('Error: this section could not be loaded')
+    expect(section(sync.html, 'alerts')).toContain('API keys could not be loaded')
+    expect(section(sync.html, 'feed')).toContain('<table')
   })
 
   it('24. every SQL constant is bounded: LIMIT, an aggregate, or one row by primary key', () => {
